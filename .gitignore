@@ -1,0 +1,14 @@
+# Build outputs (the executable is ~70 MB and platform-specific)
+/quil-mcp
+/quil-mcp.new
+/build.log
+
+# Compiled Lisp and Emacs Lisp
+*.fasl
+*.elc
+
+# Editor and OS files
+*~
+\#*\#
+.\#*
+.DS_Store
