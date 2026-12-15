@@ -15,8 +15,9 @@ and without network access.
 |---|---|
 | `simulate_quil` | Runs a Quil program on the QVM state-vector simulator, starting from \|0…0⟩, and returns every basis state with its probability and amplitude. Up to 24 qubits. |
 | `compile_quil` | Compiles a Quil program with quilc for an N-qubit linear-chain chip (native gates RX(±π/2), RZ(θ), CZ), and returns the compiled program with single- and two-qubit gate counts. Up to 64 qubits. |
+| `estimate_quantum_attack` | Estimates the quantum resources needed to break RSA or elliptic-curve keys (Shor) or AES keys (Grover), next to published estimates, the classical security level and the post-quantum replacement. See below. |
 
-Both take `quil` (the program text) and `n_qubits`. Example:
+`simulate_quil` and `compile_quil` take `quil` (the program text) and `n_qubits`. Example:
 
 ```
 simulate_quil  quil: "H 0\nCNOT 0 1"  n_qubits: 2
@@ -26,6 +27,40 @@ simulate_quil  quil: "H 0\nCNOT 0 1"  n_qubits: 2
 
 Errors in a program (an unknown gate, too many qubits) come back as tool errors
 the model can read and fix. Each call has a 60-second time limit.
+
+### Estimating quantum attacks on cryptography
+
+`estimate_quantum_attack` answers questions like "how big a quantum computer breaks
+RSA-2048?" with numbers and sources. Arguments: `target` (`rsa`, `ecc`, `aes` or
+`summary`), `key_bits`, and optional hardware assumptions: `physical_error_rate`
+(default 1e-3), `cycle_time_us` (1), `reaction_time_us` (10) and, for AES,
+`max_depth_log2` (40).
+
+- **RSA and elliptic curves (Shor).** Logical qubits and Toffoli counts come from
+  published cost formulas (Gidney & Ekerå 2019 for RSA, Roetteler et al. 2017 for
+  elliptic curves). The runtime assumes one Toffoli per classical reaction time, and
+  a rotated surface code is sized so the whole run fails with at most 10%
+  probability. With the default hardware this reproduces Gidney & Ekerå's RSA-2048
+  figure (model: 22 million qubits, 7.3 hours; paper: 20 million, 8 hours). The
+  output also lists newer, cheaper estimates (Gidney 2025: under a million qubits;
+  Litinski 2023 for elliptic curves).
+- **AES (Grover).** NIST's depth-limited cost model: 2^157 / MAXDEPTH quantum gates
+  for AES-128 (2^221 and 2^285 for AES-192 and AES-256), showing why Grover is not a
+  practical threat.
+- **Every answer** includes the classical security level, today's hardware for
+  comparison, and the post-quantum replacement (ML-KEM, ML-DSA, SLH-DSA).
+
+```
+estimate_quantum_attack  target: "summary"
+→ Key       Logical qubits  Toffolis  Physical qubits  Runtime     Classical security
+  RSA-2048  6,189           2.6e9     22.3 million     7.3 hours   112 bits
+  RSA-3072  9,287           8.9e9     33.4 million     24.6 hours  128 bits
+  ECC-256   2,330           1.3e11    9.5 million      14.9 days   128 bits
+  …
+```
+
+These are order-of-magnitude estimates under stated assumptions, not predictions of
+when such a machine will exist.
 
 ## Requirements
 
