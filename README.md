@@ -135,5 +135,5 @@ most expensive operation; the 60-second limit applies.
 
 ## License
 
-No license has been chosen yet. Until one is added, the default copyright rules
-apply and others may not reuse this code.
+Licensed under the [Apache License, Version 2.0](LICENSE), the same license as
+quilc and QVM.
