@@ -229,7 +229,7 @@ Good to know:
   changes your circuit.
 - Their [terms](https://www.quantum-inspire.com/terms-and-conditions/) allow
   non-commercial use only, and QuTech may reuse the circuits you upload.
-- Jobs have been tested on the QX emulator, not yet on a Tuna chip.
+- Jobs have been tested on the QX emulator and on Tuna-9 (December 2026).
 
 ## Credentials
 
