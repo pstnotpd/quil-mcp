@@ -229,7 +229,9 @@ The server enforces its own 60 s limit; this only catches a hung process."
        ;; gptel passes the arguments in :args order; drop omitted optionals.
        (let (arguments)
          (cl-loop for n in arg-names for v in values
-                  when v do (setq arguments
+                  ;; gptel passes a JSON false as :json-false
+                  unless (memq v '(nil :json-false :false :null))
+                  do (setq arguments
                                   (plist-put arguments (intern (concat ":" n)) v)))
          (quil-gptel-call name arguments callback))))
     name))
