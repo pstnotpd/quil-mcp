@@ -5,6 +5,10 @@
 ;;;;
 ;;;; Transport: one JSON-RPC 2.0 message per line on stdin/stdout.
 ;;;; stdout carries protocol messages only; everything else goes to stderr.
+;;;;
+;;;; This file holds the protocol and the local tools. The run targets
+;;;; (QVM sampling, IBM Quantum, Quantum Inspire) are in the files after it
+;;;; in quil-mcp.asd.
 
 (defpackage #:quil-mcp
   (:use #:cl)
@@ -13,7 +17,7 @@
 
 (in-package #:quil-mcp)
 
-(defparameter *server-version* "0.1.0")
+(defparameter *server-version* "0.3.0")
 (defparameter *default-protocol-version* "2025-06-18")
 
 ;;; ---------- JSON helpers ----------
@@ -118,16 +122,37 @@
        "required" #("quil" "n_qubits")
        "additionalProperties" nil))
 
-(defparameter *tools*
-  (vector
-   (obj "name" "compile_quil"
-        "description" "Compile a Quil program with Rigetti's quilc for an N-qubit linear-chain chip (neighbouring qubits only), using native gates RX(±pi/2), RZ(theta) and CZ. Returns the compiled Quil plus single- and two-qubit gate counts. Use it to see how a circuit maps to hardware and to compare circuit costs."
-        "inputSchema" (input-schema *max-compile-qubits*)
-        "annotations" (obj "readOnlyHint" t "openWorldHint" nil))
-   (obj "name" "simulate_quil"
-        "description" "Run a Quil program on Rigetti's QVM noiseless state-vector simulator, starting from |0...0>. Returns each basis state with its probability and amplitude. Maximum 24 qubits. Use it to verify that a circuit produces the intended state."
-        "inputSchema" (input-schema *max-sim-qubits*)
-        "annotations" (obj "readOnlyHint" t "openWorldHint" nil))))
+(defvar *tools* '()
+  "Registered tools, in order: a list of (name definition handler timeout).")
+
+(defun register-tool (name description schema handler
+                      &key (read-only t) (open-world nil) (destructive nil)
+                        (timeout *timeout-seconds*))
+  "Add or replace the MCP tool NAME. HANDLER gets the argument table and returns text."
+  (let ((entry (list name
+                     (obj "name" name
+                          "description" description
+                          "inputSchema" schema
+                          "annotations" (obj "readOnlyHint" read-only
+                                             "destructiveHint" destructive
+                                             "openWorldHint" open-world))
+                     handler
+                     timeout))
+        (old (member name *tools* :key #'first :test #'equal)))
+    (if old
+        (setf (first old) entry)
+        (setf *tools* (append *tools* (list entry))))
+    name))
+
+(register-tool "compile_quil"
+  "Compile a Quil program with Rigetti's quilc for an N-qubit linear-chain chip (neighbouring qubits only), using native gates RX(±pi/2), RZ(theta) and CZ. Returns the compiled Quil plus single- and two-qubit gate counts. Use it to see how a circuit maps to hardware and to compare circuit costs."
+  (input-schema *max-compile-qubits*)
+  (lambda (args) (tool-compile-quil (gethash "quil" args) (gethash "n_qubits" args))))
+
+(register-tool "simulate_quil"
+  "Run a Quil program on Rigetti's QVM noiseless state-vector simulator, starting from |0...0>. Returns each basis state with its probability and amplitude. Maximum 24 qubits. Use it to verify that a circuit produces the intended state."
+  (input-schema *max-sim-qubits*)
+  (lambda (args) (tool-simulate-quil (gethash "quil" args) (gethash "n_qubits" args))))
 
 ;;; ---------- MCP methods ----------
 
@@ -138,32 +163,30 @@
   (obj "protocolVersion" (or (gethash "protocolVersion" params) *default-protocol-version*)
        "capabilities" (obj "tools" (obj))
        "serverInfo" (obj "name" "quil-mcp" "version" *server-version*)
-       "instructions" "Quantum computing tools backed by Rigetti's quilc compiler and QVM simulator. Programs are written in Quil (e.g. H 0, CNOT 0 1, RX(pi/2) 0, CPHASE(pi/4) 0 1). Verify a circuit with simulate_quil before presenting it as correct, and use compile_quil to report hardware cost."))
+       "instructions" "Quantum computing tools backed by Rigetti's quilc compiler and QVM simulator. Programs are written in Quil (e.g. H 0, CNOT 0 1, RX(pi/2) 0, CPHASE(pi/4) 0 1). Verify a circuit with simulate_quil before presenting it as correct, and use compile_quil to report hardware cost. run_circuit samples a circuit on a chosen target: qvm (ideal), qvm-noisy, ibm or quantum-inspire. For ibm and quantum-inspire it only previews unless submit is true; submit only when the user has asked for that run, because it uses their account and quota."))
 
 (defun call-tool (params)
   (let* ((name (gethash "name" params))
          (args (let ((a (gethash "arguments" params)))
                  (if (hash-table-p a) a (obj))))
-         (quil (gethash "quil" args))
-         (n    (gethash "n_qubits" args)))
-    (log-line "tools/call ~A (n_qubits=~A)" name n)
+         (tool (assoc name *tools* :test #'equal))
+         (timeout (or (fourth tool) *timeout-seconds*)))
+    (log-line "tools/call ~A" name)
     ;; Tool failures are returned as isError results, so the model can read
     ;; the message (e.g. a Quil parse error) and correct itself.
     (handler-case
-        (sb-ext:with-timeout *timeout-seconds*
-          (text-result
-           (cond ((equal name "compile_quil")  (tool-compile-quil quil n))
-                 ((equal name "simulate_quil") (tool-simulate-quil quil n))
-                 (t (error "Unknown tool: ~A" name)))))
+        (sb-ext:with-timeout timeout
+          (unless tool (error "Unknown tool: ~A" name))
+          (text-result (funcall (third tool) args)))
       (sb-ext:timeout ()
-        (text-result (format nil "Timed out after ~D seconds" *timeout-seconds*) :error t))
+        (text-result (format nil "Timed out after ~D seconds" timeout) :error t))
       (serious-condition (e)            ; parse errors, type errors, heap exhaustion
         (text-result (format nil "Error: ~A" e) :error t)))))
 
 (defun dispatch (method params)
   (cond ((equal method "initialize") (initialize-result params))
         ((equal method "ping")       (obj))
-        ((equal method "tools/list") (obj "tools" *tools*))
+        ((equal method "tools/list") (obj "tools" (map 'vector #'second *tools*)))
         ((equal method "tools/call") (call-tool params))
         (t (error 'unknown-method :name method))))
 
@@ -199,6 +222,10 @@ CFFI's groveller (which writes straight to fd 1 while loading) off the protocol.
 
 (defun main ()
   (sb-ext:disable-debugger)             ; never wait at an invisible debugger prompt
+  ;; A saved image restarts with the same random state every time.
+  (setf *random-state* (make-random-state t))
+  (when (equal (second sb-ext:*posix-argv*) "login")
+    (sb-ext:exit :code (login-command (third sb-ext:*posix-argv*))))
   (let ((*rpc-out* (rpc-output-stream))
         ;; Library output (warnings, prints) goes to stderr so it cannot
         ;; corrupt the JSON-RPC stream on stdout.

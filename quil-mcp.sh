@@ -5,7 +5,7 @@
 #   ./quil-mcp.sh start [--rebuild|--source]
 #                        Run a server in the foreground on stdio (type JSON-RPC
 #                        lines, Ctrl-D quits). --rebuild builds first if the
-#                        source changed; --source runs quil-mcp.lisp in SBCL.
+#                        source changed; --source runs the source in SBCL.
 #   ./quil-mcp.sh status    List running servers, with the client that owns each
 #   ./quil-mcp.sh stop all|PID...
 #                        Stop every running server, or only the given PIDs
@@ -14,6 +14,8 @@
 #                        servers so their clients start the new binary
 #   ./quil-mcp.sh build     Rebuild the binary now (safe while servers run)
 #   ./quil-mcp.sh test      Send a short scripted session and print the replies
+#   ./quil-mcp.sh login ibm|quantum-inspire
+#                        Sign in to a provider (credentials go to ~/.quil-mcp)
 #   ./quil-mcp.sh inspector Open the MCP Inspector web UI (needs npx)
 #   ./quil-mcp.sh help      Show this help
 #
@@ -29,7 +31,6 @@ set -euo pipefail
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BIN="$DIR/quil-mcp"
-SRC="$DIR/quil-mcp.lisp"
 
 die() { echo "quil-mcp.sh: $*" >&2; exit 1; }
 say() { echo "$*" >&2; }
@@ -37,7 +38,13 @@ say() { echo "$*" >&2; }
 # ---------- building ----------
 
 out_of_date() {
-  [[ ! -x "$BIN" || "$SRC" -nt "$BIN" || "$DIR/build.lisp" -nt "$BIN" ]]
+  [[ -x "$BIN" ]] || return 0
+  local file
+  for file in "$DIR"/*.lisp "$DIR"/quil-mcp.asd; do
+    [[ "$(basename "$file")" == tests.lisp ]] && continue
+    [[ "$file" -nt "$BIN" ]] && return 0
+  done
+  return 1
 }
 
 # Build into quil-mcp.new and rename it over quil-mcp. The rename is atomic,
@@ -186,8 +193,10 @@ start_foreground() {
         --eval '(let ((*standard-output* *error-output*))
                   (unless (find-package :ql)
                     (load (merge-pathnames "quicklisp/setup.lisp" (user-homedir-pathname))))
-                  (funcall (intern "QUICKLOAD" :ql) (list :com.inuoe.jzon :cl-quil :qvm) :silent t)
-                  (load "'"$SRC"'"))' \
+                  (require :asdf)
+                  (set (intern "*CENTRAL-REGISTRY*" :asdf)
+                       (cons (pathname "'"$DIR"'/") (symbol-value (intern "*CENTRAL-REGISTRY*" :asdf))))
+                  (funcall (intern "QUICKLOAD" :ql) :quil-mcp :silent t))' \
         --eval '(quil-mcp:main)' ;;
     *)
       die "unknown start option: $1 (use --rebuild or --source)" ;;
@@ -207,10 +216,14 @@ case "$cmd" in
   restart)          restart "$@" ;;
   build)            build ;;
   test|--test)      run_test ;;
+  login)
+    need_binary
+    [[ $# -eq 1 ]] || die "say which provider: ibm or quantum-inspire"
+    exec "$BIN" login "$1" ;;
   inspector|--inspector)
     need_binary
     command -v npx > /dev/null || die "npx not found; install Node.js (brew install node)"
     exec npx -y @modelcontextprotocol/inspector "$BIN" ;;
-  help|-h|--help)   sed -n '2,25p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' ;;
+  help|-h|--help)   sed -n '2,27p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' ;;
   *)                die "unknown command: $cmd (try: ./quil-mcp.sh help)" ;;
 esac
