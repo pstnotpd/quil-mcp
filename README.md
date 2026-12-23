@@ -19,7 +19,8 @@ and without network access. With an account it can also run the circuit on
 |---|---|
 | `simulate_quil` | Runs a Quil program on the QVM state-vector simulator, starting from \|0…0⟩, and returns every basis state with its probability and amplitude. Up to 24 qubits. |
 | `compile_quil` | Compiles a Quil program with quilc for an N-qubit linear-chain chip (native gates RX(±π/2), RZ(θ), CZ), and returns the compiled program with single- and two-qubit gate counts. Up to 64 qubits. |
-| `run_circuit` | Samples a circuit on a chosen target and returns shot counts, or a job id for remote targets |
+| `run_circuit` | Samples a circuit on a chosen target and returns shot counts; for remote targets only a preview |
+| `submit_circuit` | Sends a job to IBM Quantum or Quantum Inspire and returns its id. Needs your approval on every call |
 | `list_backends` | Lists a provider's backends with their status; for IBM also the queue and remaining quota |
 | `get_job` | Status and result of a submitted job; without an id, the jobs sent from this computer |
 | `cancel_job` | Cancels a job |
@@ -33,7 +34,7 @@ simulate_quil  quil: "H 0\nCNOT 0 1"  n_qubits: 2
 ```
 
 Errors in a program (an unknown gate, too many qubits) come back as tool errors
-the model can read and fix. Each call has a 60-second time limit (`run_circuit`: 85).
+the model can read and fix. Each call has a 60-second time limit (`run_circuit` and `submit_circuit`: 85).
 
 ## Run targets
 
@@ -46,9 +47,10 @@ the model can read and fix. Each call has a 60-second time limit (`run_circuit`:
 | `ibm` | IBM Quantum hardware (Heron processors). Default: the backend with the shortest queue | IBM |
 | `quantum-inspire` | QuTech's QX emulator (default) and Tuna chips | Quantum Inspire (previews need none) |
 
-**Nothing is submitted unless the call says `submit: true`.** Otherwise the result
-is a preview: the compiled circuit, gate counts and, for IBM, the estimated chance
-of an error-free shot. For IBM, `max_seconds` (default 30) limits the QPU time.
+**`run_circuit` never submits anything.** For a remote target its result is a
+preview: the compiled circuit, gate counts and, for IBM, the estimated chance
+of an error-free shot. `submit_circuit` sends the job, after
+[your approval](#approving-jobs). For IBM, `max_seconds` (default 30) limits the QPU time.
 
 quilc maps the circuit to the chip's connections, and on IBM prefers qubits with
 low error rates. Quantum Inspire publishes no error rates in its API, but a
@@ -69,7 +71,7 @@ The calls behind that:
 run_circuit  quil: "H 0\nCNOT 0 1\nCNOT 1 2"  target: ibm  backend: ibm_fez  shots: 200
 → PREVIEW: nothing was submitted. ...
 
-run_circuit  (the same)  submit: true
+submit_circuit  (the same arguments; your client asks you first)
 → Submitted to ibm_fez, 200 shots. Job id: ibm:...
 
 get_job  job_id: "ibm:..."
@@ -83,8 +85,26 @@ get_job  job_id: "ibm:..."
 Bit 0 is always the rightmost. In this real run 5.5% of the shots were hardware
 errors, while the preview had estimated 1.6%. Treat the estimate as a best case.
 
-`submit: true` is an instruction the model is told to follow, not a lock. If you want
-to approve every job yourself, keep your client's confirmation for `run_circuit` on.
+### Approving jobs
+
+The server marks `submit_circuit` as needing a person's approval. The *client* does the
+asking, so it depends on which one you use:
+
+| Client | What happens |
+|---|---|
+| Claude Code | Asks before every call, in every permission mode including auto mode, and offers no "don't ask again". Where nobody can answer (`claude -p`, `dontAsk` mode) the call is refused |
+| gptel with `quil-gptel.el` | Asks before every call, unless you set `gptel-confirm-tool-calls` to nil |
+| Other clients | May ignore the marker; set them to confirm `submit_circuit` |
+
+The prompt shows the provider, backend, shots and program. For Claude Code you can add
+a second layer that does not depend on the server, in `~/.claude/settings.json`:
+
+```json
+{ "permissions": { "ask": ["mcp__quil__submit_circuit"] } }
+```
+
+This guards the tool, not your account: an agent that can run shell commands could
+start the `quil-mcp` binary itself and send it a job.
 
 ## Requirements
 
@@ -289,7 +309,7 @@ most expensive operation; the 60-second limit applies.
 | `circuit.lisp` | Quil to a chip's native gates, OpenQASM 3 and cQASM 3.0 |
 | `sampler.lisp` | The local targets `qvm` and `qvm-noisy` |
 | `ibm.lisp`, `quantum-inspire.lisp` | The two providers |
-| `targets.lisp` | `run_circuit` and the job tools |
+| `targets.lisp` | `run_circuit`, `submit_circuit` and the job tools |
 | `http.lisp` | HTTPS through curl, private files |
 | `tests.lisp` | Offline tests with a fake server |
 | `quil-mcp.asd` | ASDF system definition |

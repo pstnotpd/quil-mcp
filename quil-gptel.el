@@ -38,7 +38,10 @@ The server enforces its own 60 s limit; this only catches a hung process."
   :type 'number)
 
 (defcustom quil-gptel-confirm nil
-  "If non-nil, gptel asks before running a quil tool."
+  "If non-nil, gptel asks before running any quil tool.
+If nil, it asks only for tools the server marks as needing approval,
+that is `submit_circuit', which sends jobs to a provider.  Setting
+`gptel-confirm-tool-calls' to nil turns off both."
   :type 'boolean)
 
 (defconst quil-gptel--category "quil")
@@ -209,6 +212,11 @@ The server enforces its own 60 s limit; this only catches a hung process."
               args)))
     (nreverse args)))
 
+(defun quil-gptel--needs-approval-p (tool)
+  "Non-nil if the server marks TOOL as needing the user's approval."
+  (eq t (plist-get (plist-get tool :_meta)
+                   :anthropic/requiresUserInteraction)))
+
 (defun quil-gptel--make-tool (tool)
   "Register MCP TOOL (a plist from tools/list) with gptel; return its name."
   (let* ((name (plist-get tool :name))
@@ -218,7 +226,7 @@ The server enforces its own 60 s limit; this only catches a hung process."
      :name name
      :category quil-gptel--category
      :async t
-     :confirm quil-gptel-confirm
+     :confirm (or quil-gptel-confirm (quil-gptel--needs-approval-p tool))
      :include t
      :description (concat (plist-get tool :description)
                           (and quil-gptel--instructions

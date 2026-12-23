@@ -1,4 +1,4 @@
-;;;; targets.lisp -- run_circuit and the job tools
+;;;; targets.lisp -- run_circuit, submit_circuit and the job tools
 ;;;;
 ;;;; To add a provider, write methods for the generic functions below on a new
 ;;;; keyword (see ibm.lisp), and add it to *REMOTE-TARGETS*.
@@ -79,7 +79,8 @@
                   (* off (/ 180 pi))))))
     (dolist (note (device-notes device)) (format s "~A~%" note))))
 
-(defun run-remote (target-name quil backend shots submit max-seconds)
+(defun run-remote (target-name quil backend shots max-seconds &key submit)
+  "Preview QUIL on a remote target or, only with SUBMIT, send it there."
   (let* ((target (remote-target target-name))
          (device (find-device target backend))
          (shots (check-integer shots "shots" 1 (device-max-shots device) (device-default-shots device)))
@@ -87,10 +88,10 @@
          (native (compile-native quil device))
          (circuit (write-circuit target native))
          (summary (describe-native native device)))
-    (if (not (eq submit t))
-        (format nil "PREVIEW: nothing was submitted.~%~A~D shots~@[, QPU time limited to ~D s~].~:[~; Quantum Inspire's terms allow QuTech to reuse uploaded circuits for non-commercial purposes.~]~%To run it, call run_circuit again with submit=true, if the user has asked for this run.~2%~A"
+    (if (not submit)
+        (format nil "PREVIEW: nothing was submitted.~%~A~D shots~@[, QPU time limited to ~D s~].~:[~; Quantum Inspire's terms allow QuTech to reuse uploaded circuits for non-commercial purposes.~]~%To run it, call submit_circuit with backend ~A and ~D shots, if the user has asked for this run.~2%~A"
                 summary shots (and (eq target :ibm) seconds) (eq target :quantum-inspire)
-                (first-lines circuit *preview-lines*))
+                (device-name device) shots (first-lines circuit *preview-lines*))
         (progn
           (unless (device-online device)
             (error "~A is offline; nothing was submitted" (device-name device)))
@@ -112,6 +113,8 @@
          (target (gethash "target" args))
          (backend (optional-string (gethash "backend" args)))
          (shots (gethash "shots" args)))
+    (when (gethash "submit" args)       ; an argument of version 0.3.0
+      (error "run_circuit never submits; use submit_circuit to send a job"))
     (cond
       ((equal target "qvm")
        (multiple-value-bind (counts labels)
@@ -127,8 +130,17 @@
                    (device-name device) (calibration-date (device-calibration device))
                    (describe-native native device) (format-counts counts labels)))))
       ((assoc target *remote-targets* :test #'equal)
-       (run-remote target quil backend shots (gethash "submit" args) (gethash "max_seconds" args)))
+       (run-remote target quil backend shots (gethash "max_seconds" args)))
       (t (error "target must be one of qvm, qvm-noisy, ~{~A~^, ~}" (mapcar #'car *remote-targets*))))))
+
+(defun tool-submit-circuit (args)
+  ;; The user approves the arguments they see, so nothing may be left to a default.
+  (let ((backend (or (optional-string (gethash "backend" args))
+                     (error "backend is required; use the name shown in the preview")))
+        (shots (or (gethash "shots" args) (error "shots is required")))
+        (target (gethash "target" args)))
+    (remote-target target)
+    (run-remote target (gethash "quil" args) backend shots (gethash "max_seconds" args) :submit t)))
 
 ;;; ---------- Jobs ----------
 
@@ -172,7 +184,7 @@
   :open-world t)
 
 (register-tool "run_circuit"
-  "Sample a Quil circuit on a chosen target and return shot counts. Targets: 'qvm' (ideal local simulation), 'qvm-noisy' (local simulation with the current error rates of an IBM chip), 'ibm' (IBM Quantum hardware), 'quantum-inspire' (QuTech's emulator and chips). quilc maps the circuit to the chip. For ibm and quantum-inspire the call only returns a preview with the compiled circuit, gate counts and expected quality, unless submit is true. Submitting uses the user's account and quota, so set submit only when the user has asked for this run. A submitted job returns a job id at once; fetch the result with get_job. The program may contain gates and MEASURE q ro[i] at the end; without MEASURE all used qubits are measured. No control flow, RESET or parameters from memory."
+  "Sample a Quil circuit on a chosen target and return shot counts. Targets: 'qvm' (ideal local simulation), 'qvm-noisy' (local simulation with the current error rates of an IBM chip), 'ibm' (IBM Quantum hardware), 'quantum-inspire' (QuTech's emulator and chips). quilc maps the circuit to the chip. For ibm and quantum-inspire the call only returns a preview with the compiled circuit, gate counts and expected quality; it never submits. Use submit_circuit to send a job. The program may contain gates and MEASURE q ro[i] at the end; without MEASURE all used qubits are measured. No control flow, RESET or parameters from memory."
   (obj "type" "object"
        "properties"
        (obj "quil" (obj "type" "string"
@@ -182,26 +194,39 @@
             "backend" (obj "type" "string"
                            "description" "Backend name from list_backends, e.g. ibm_fez or Tuna-9. Default: the IBM backend with the shortest queue, or Quantum Inspire's QX emulator. For qvm-noisy: the IBM backend to imitate")
             "shots" (obj "type" "integer" "minimum" 1 "description" "Number of repetitions, default 1024")
-            "submit" (obj "type" "boolean"
-                          "description" "true sends the job to ibm or quantum-inspire; otherwise the call is only a preview")
             "max_seconds" (obj "type" "integer" "minimum" 1 "maximum" 600
                                "description" "ibm only: limit on QPU time in seconds, default 30"))
        "required" #("quil" "target") "additionalProperties" nil)
   #'tool-run-circuit
-  :read-only nil :open-world t :timeout 85)
+  :open-world t :timeout 85)
+
+(register-tool "submit_circuit"
+  "Send a Quil circuit as a job to IBM Quantum or Quantum Inspire. This uses the user's account and quota, so call it only when the user has asked for this run; the user is asked to approve each call. Preview it first with run_circuit. Returns a job id at once; fetch the result with get_job. The program follows the same rules as for run_circuit."
+  (obj "type" "object"
+       "properties"
+       (obj "target" (obj "type" "string" "enum" #("ibm" "quantum-inspire") "description" "The provider")
+            "backend" (obj "type" "string"
+                           "description" "Backend name from the preview or list_backends, e.g. ibm_fez, Tuna-9 or QX emulator")
+            "shots" (obj "type" "integer" "minimum" 1 "description" "Number of repetitions")
+            "quil" (obj "type" "string" "description" "The Quil program, as for run_circuit")
+            "max_seconds" (obj "type" "integer" "minimum" 1 "maximum" 600
+                               "description" "ibm only: limit on QPU time in seconds, default 30"))
+       "required" #("target" "backend" "shots" "quil") "additionalProperties" nil)
+  #'tool-submit-circuit
+  :read-only nil :open-world t :timeout 85 :needs-approval t)
 
 (register-tool "get_job"
-  "Get the status of a job submitted with run_circuit, and its shot counts when it is done. Without job_id, list the jobs submitted from this computer. Do not poll in a tight loop: hardware queues can take minutes to hours."
+  "Get the status of a job submitted with submit_circuit, and its shot counts when it is done. Without job_id, list the jobs submitted from this computer. Do not poll in a tight loop: hardware queues can take minutes to hours."
   (obj "type" "object"
-       "properties" (obj "job_id" (obj "type" "string" "description" "The id returned by run_circuit, e.g. ibm:abc123"))
+       "properties" (obj "job_id" (obj "type" "string" "description" "The id returned by submit_circuit, e.g. ibm:abc123"))
        "required" #() "additionalProperties" nil)
   #'tool-get-job
   :open-world t)
 
 (register-tool "cancel_job"
-  "Cancel a job submitted with run_circuit."
+  "Cancel a job submitted with submit_circuit."
   (obj "type" "object"
-       "properties" (obj "job_id" (obj "type" "string" "description" "The id returned by run_circuit"))
+       "properties" (obj "job_id" (obj "type" "string" "description" "The id returned by submit_circuit"))
        "required" #("job_id") "additionalProperties" nil)
   #'tool-cancel-job
   :read-only nil :destructive t :open-world t)

@@ -17,7 +17,7 @@
 
 (in-package #:quil-mcp)
 
-(defparameter *server-version* "0.3.0")
+(defparameter *server-version* "0.4.0")
 (defparameter *default-protocol-version* "2025-06-18")
 
 ;;; ---------- JSON helpers ----------
@@ -127,18 +127,20 @@
 
 (defun register-tool (name description schema handler
                       &key (read-only t) (open-world nil) (destructive nil)
-                        (timeout *timeout-seconds*))
-  "Add or replace the MCP tool NAME. HANDLER gets the argument table and returns text."
-  (let ((entry (list name
-                     (obj "name" name
+                        (timeout *timeout-seconds*) (needs-approval nil))
+  "Add or replace the MCP tool NAME. HANDLER gets the argument table and returns text.
+With NEEDS-APPROVAL, clients that know the marker (Claude Code, quil-gptel.el) ask
+the user before every call. The server itself cannot tell whether they did."
+  (let* ((definition (obj "name" name
                           "description" description
                           "inputSchema" schema
                           "annotations" (obj "readOnlyHint" read-only
                                              "destructiveHint" destructive
-                                             "openWorldHint" open-world))
-                     handler
-                     timeout))
-        (old (member name *tools* :key #'first :test #'equal)))
+                                             "openWorldHint" open-world)))
+         (entry (list name definition handler timeout))
+         (old (member name *tools* :key #'first :test #'equal)))
+    (when needs-approval
+      (setf (gethash "_meta" definition) (obj "anthropic/requiresUserInteraction" t)))
     (if old
         (setf (first old) entry)
         (setf *tools* (append *tools* (list entry))))
@@ -163,7 +165,7 @@
   (obj "protocolVersion" (or (gethash "protocolVersion" params) *default-protocol-version*)
        "capabilities" (obj "tools" (obj))
        "serverInfo" (obj "name" "quil-mcp" "version" *server-version*)
-       "instructions" "Quantum computing tools backed by Rigetti's quilc compiler and QVM simulator. Programs are written in Quil (e.g. H 0, CNOT 0 1, RX(pi/2) 0, CPHASE(pi/4) 0 1). Verify a circuit with simulate_quil before presenting it as correct, and use compile_quil to report hardware cost. run_circuit samples a circuit on a chosen target: qvm (ideal), qvm-noisy, ibm or quantum-inspire. For ibm and quantum-inspire it only previews unless submit is true; submit only when the user has asked for that run, because it uses their account and quota."))
+       "instructions" "Quantum computing tools backed by Rigetti's quilc compiler and QVM simulator. Programs are written in Quil (e.g. H 0, CNOT 0 1, RX(pi/2) 0, CPHASE(pi/4) 0 1). Verify a circuit with simulate_quil before presenting it as correct, and use compile_quil to report hardware cost. run_circuit samples a circuit on a chosen target: qvm (ideal), qvm-noisy, ibm or quantum-inspire. For ibm and quantum-inspire it only previews. submit_circuit sends a job to them; use it only when the user has asked for that run, because it uses their account and quota."))
 
 (defun call-tool (params)
   (let* ((name (gethash "name" params))
