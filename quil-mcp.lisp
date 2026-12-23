@@ -165,7 +165,7 @@ the user before every call. The server itself cannot tell whether they did."
   (obj "protocolVersion" (or (gethash "protocolVersion" params) *default-protocol-version*)
        "capabilities" (obj "tools" (obj))
        "serverInfo" (obj "name" "quil-mcp" "version" *server-version*)
-       "instructions" "Quantum computing tools backed by Rigetti's quilc compiler and QVM simulator. Programs are written in Quil (e.g. H 0, CNOT 0 1, RX(pi/2) 0, CPHASE(pi/4) 0 1). Verify a circuit with simulate_quil before presenting it as correct, and use compile_quil to report hardware cost. run_circuit samples a circuit on a chosen target: qvm (ideal), qvm-noisy, ibm or quantum-inspire. For ibm and quantum-inspire it only previews. submit_circuit sends a job to them; use it only when the user has asked for that run, because it uses their account and quota."))
+       "instructions" "Quantum computing tools backed by Rigetti's quilc compiler and QVM simulator. Programs are written in Quil (e.g. H 0, CNOT 0 1, RX(pi/2) 0, CPHASE(pi/4) 0 1). Verify a circuit with simulate_quil before presenting it as correct, and use compile_quil to report hardware cost. run_circuit samples a circuit on a chosen target: qvm (ideal), qvm-noisy, ibm or quantum-inspire. For ibm and quantum-inspire it only previews. submit_circuit sends a job to them; use it only when the user has asked for that run, because it uses their account and quota. start_training trains layers of two-qubit gates with the separate quil-ml program."))
 
 (defun call-tool (params)
   (let* ((name (gethash "name" params))

@@ -332,19 +332,62 @@ MEASURE 1 ro[0]"))
     (check (= #o600 (logand #o777 (sb-posix:stat-mode (sb-posix:stat (uiop:native-namestring (state-file *qi-state*))))))
            "credentials are readable by the user only")))
 
+(defun test-ml ()
+  "Uses a stand-in for quil-ml.sh that prints canned answers and logs its arguments."
+  (let* ((dir (merge-pathnames "fake quil-ml/" (state-directory)))
+         (script (merge-pathnames "quil-ml.sh" dir))
+         (log (merge-pathnames "args" dir)))
+    (flet ((arguments () (uiop:read-file-lines log)))
+      (sb-posix:setenv "QUIL_ML_DIR" (uiop:native-namestring dir) 1)
+      (check (search "not installed" (call "get_training")))
+      (ensure-directories-exist script)
+      (with-open-file (s script :direction :output)
+        (format s "#!/bin/bash
+cd \"$(dirname \"$0\")\"; printf '%s\\n' \"$@\" > args
+case \"$1 $2\" in
+  start*) echo 'Building ...' >&2; echo 2026-1 ;;
+  'status ') echo '{\"id\":\"2026-1\",\"state\":\"done\",\"loss\":1e-8}'; echo '{\"id\":\"2026-2\",\"state\":\"starting\"}' ;;
+  'status 2026-1') echo '{\"id\":\"2026-1\",\"state\":\"done\",\"step\":500,\"steps\":500,\"seconds\":0.5,\"blocks\":8,\"parameters\":48,\"data\":\"teacher\",\"initial_loss\":1.39,\"loss\":1.09e-8,\"qvm_difference\":3.9e-7,\"qvm_ok\":true}' ;;
+  'verify 2026-1') echo '{\"blocks\":8,\"qvm_difference\":0.5,\"qvm_ok\":false,\"worst_block\":3}'; exit 1 ;;
+  quil*) echo 'X 0' ;;
+  *) echo \"quil-ml.sh: no run $2\" >&2; exit 1 ;;
+esac
+"))
+      (sb-posix:chmod (uiop:native-namestring script) #o755)
+      (check (search "Started run 2026-1." (call "start_training" "blocks" 8 "learning_rate" 0.001d0 "seed" 0)))
+      (check (equal (arguments) '("start" "--blocks" "8" "--seed" "0" "--learning-rate" "0.001")))
+      (call "start_training" "data" "/tmp/a b;$(date).safetensors")
+      (check (equal (arguments) '("start" "--data" "/tmp/a b;$(date).safetensors")) "no shell parses the arguments")
+      (check (search "absolute path" (call "start_training" "data" "x.safetensors")))
+      (check (search "not both" (call "start_training" "data" "/x" "blocks" 8)))
+      (check (nth-value 1 (call "start_training" "steps" 0)))
+      (check (nth-value 1 (call "start_training" "learning_rate" "fast")))
+      (let ((text (call "get_training" "run_id" "2026-1")))
+        (check (search "done, step 500 of 500" text))
+        (check (search "1.09e-8, from 1.39e+0" text))
+        (check (search "QVM check: passed" text)))
+      (let ((text (call "get_training")))
+        (check (< (search "2026-2  starting" text) (search "2026-1  done  loss 1.00e-8" text)) "runs are listed newest first"))
+      (check (search "FAILED: 8 gates" (call "verify_layer" "run_id" "2026-1")) "a failed comparison is reported")
+      (check (equal "X 0" (call "export_gate" "run_id" "2026-1" "block" 0)))
+      (check (search "block is required" (call "export_gate" "run_id" "2026-1")))
+      (check (search "no run 2026-9" (call "stop_training" "run_id" "2026-9")))
+      (check (search "run_id must be" (call "stop_training" "run_id" "../x")))
+      (check (search "run_id must be" (call "stop_training" "run_id" "--help"))))))
+
 (defun run-tests ()
   (let* ((*failures* 0) (*http* 'fake-server) (*requests* '()) (*ibm-token* nil)
          (*cache* (make-hash-table :test #'equal))
          (home (format nil "~Aquil-mcp-tests-~36R/" (uiop:native-namestring (uiop:temporary-directory))
                        (random (expt 36 8) (make-random-state t))))
-         (variables '("QUIL_MCP_HOME" "IBM_QUANTUM_API_KEY" "IBM_QUANTUM_CRN"))
+         (variables '("QUIL_MCP_HOME" "QUIL_ML_DIR" "IBM_QUANTUM_API_KEY" "IBM_QUANTUM_CRN"))
          (saved (mapcar #'uiop:getenv variables)))
     (unwind-protect
          (progn
            (sb-posix:setenv "QUIL_MCP_HOME" home 1)
            (sb-posix:setenv "IBM_QUANTUM_API_KEY" "test-key" 1)
            (sb-posix:setenv "IBM_QUANTUM_CRN" "crn:v1:bluemix:public:quantum-computing:us-east:a/1:2::" 1)
-           (test-helpers) (test-compiler) (test-approval) (test-local) (test-ibm) (test-quantum-inspire))
+           (test-helpers) (test-compiler) (test-approval) (test-local) (test-ibm) (test-quantum-inspire) (test-ml))
       (loop :for name :in variables :for value :in saved
             :do (if value (sb-posix:setenv name value 1) (sb-posix:unsetenv name)))
       (uiop:delete-directory-tree (uiop:ensure-directory-pathname home)

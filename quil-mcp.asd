@@ -12,7 +12,8 @@
                (:file "sampler")            ; local targets: qvm, qvm-noisy
                (:file "ibm")                ; IBM Quantum
                (:file "quantum-inspire")    ; Quantum Inspire
-               (:file "targets"))           ; the run_circuit family of tools
+               (:file "targets")            ; the run_circuit family of tools
+               (:file "ml"))                ; training tools, through quil-ml
   :in-order-to ((asdf:test-op (asdf:test-op #:quil-mcp/tests))))
 
 (asdf:defsystem #:quil-mcp/tests

@@ -24,6 +24,11 @@ and without network access. With an account it can also run the circuit on
 | `list_backends` | Lists a provider's backends with their status; for IBM also the queue and remaining quota |
 | `get_job` | Status and result of a submitted job; without an id, the jobs sent from this computer |
 | `cancel_job` | Cancels a job |
+| `start_training` | Trains a layer of two-qubit gates on the Mac GPU in the background and returns a run id. See [Training quantum layers](#training-quantum-layers) |
+| `get_training` | State, loss and QVM check of a run; without an id, all runs |
+| `stop_training` | Ends a run early and keeps the layer |
+| `verify_layer` | Compares every gate of a trained layer with QVM again |
+| `export_gate` | One trained gate as a Quil program, for the tools above |
 
 `simulate_quil` and `compile_quil` take `quil` (the program text) and `n_qubits`. Example:
 
@@ -34,7 +39,8 @@ simulate_quil  quil: "H 0\nCNOT 0 1"  n_qubits: 2
 ```
 
 Errors in a program (an unknown gate, too many qubits) come back as tool errors
-the model can read and fix. Each call has a 60-second time limit (`run_circuit` and `submit_circuit`: 85).
+the model can read and fix. Each call has a 60-second time limit (85 for `run_circuit`, `submit_circuit`,
+`start_training`, `verify_layer` and `export_gate`).
 
 ## Run targets
 
@@ -105,6 +111,31 @@ a second layer that does not depend on the server, in `~/.claude/settings.json`:
 
 This guards the tool, not your account: an agent that can run shell commands could
 start the `quil-mcp` binary itself and send it a job.
+
+## Training quantum layers
+
+The training tools need [quil-ml](https://github.com/pstnotpd/quil-ml), a separate
+project that uses Apple's MLX, and an Apple Silicon Mac. Follow its README, and clone
+it next to this project, into `~/quicklisp/local-projects`, or anywhere else with
+`QUIL_ML_DIR` set to its directory. The other tools work without it.
+
+```
+start_training  blocks: 1024  steps: 500
+→ Started run 20261223-100305-23657. Use get_training to follow it.
+
+get_training  run_id: "20261223-100305-23657"
+→ Run 20261223-100305-23657: done, step 500 of 500, 0.5 s.
+  1024 two-qubit gates, 6144 parameters. Data: outputs of a hidden random layer (a test of training).
+  Validation loss: 1.09e-8, from 1.39e+0 at the start.
+  QVM check: passed, largest difference in an amplitude 3.98e-7.
+
+export_gate  run_id: "20261223-100305-23657"  block: 0
+→ DEFGATE CAYLEY: ...
+```
+
+Training runs in its own process, so a crash there does not affect this server, and
+it goes on when the server stops. Pass `data`, the absolute path of a safetensors
+file, to train on your own data.
 
 ## Requirements
 
@@ -310,6 +341,7 @@ most expensive operation; the 60-second limit applies.
 | `sampler.lisp` | The local targets `qvm` and `qvm-noisy` |
 | `ibm.lisp`, `quantum-inspire.lisp` | The two providers |
 | `targets.lisp` | `run_circuit`, `submit_circuit` and the job tools |
+| `ml.lisp` | The training tools, which run quil-ml |
 | `http.lisp` | HTTPS through curl, private files |
 | `tests.lisp` | Offline tests with a fake server |
 | `quil-mcp.asd` | ASDF system definition |
