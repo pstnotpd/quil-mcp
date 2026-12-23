@@ -2,7 +2,7 @@
 
 (asdf:defsystem #:quil-mcp
   :description "MCP server exposing Rigetti's quilc compiler and QVM simulator, IBM Quantum and Quantum Inspire as tools for LLM agents."
-  :version "0.3.0"
+  :version "0.4.0"
   :license "Apache-2.0"
   :depends-on (#:com.inuoe.jzon #:cl-quil #:qvm #:sb-posix)
   :serial t
@@ -12,7 +12,8 @@
                (:file "sampler")            ; local targets: qvm, qvm-noisy
                (:file "ibm")                ; IBM Quantum
                (:file "quantum-inspire")    ; Quantum Inspire
-               (:file "targets"))           ; the run_circuit family of tools
+               (:file "targets")            ; the run_circuit family of tools
+               (:file "ml"))                ; training tools, through quil-ml
   :in-order-to ((asdf:test-op (asdf:test-op #:quil-mcp/tests))))
 
 (asdf:defsystem #:quil-mcp/tests
